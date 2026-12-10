@@ -9,8 +9,16 @@
  */
 import { call } from "@/utils/apiWrapper";
 import { isOffline } from "@/utils/offline/offlineState";
+import { shiftState } from "@/composables/useShift";
 
 const sessionCache = new Map();
+
+function filterByShiftSalesPersons(list) {
+	const rows = shiftState.value?.pos_opening_shift?.sales_persons || [];
+	const allowed = rows.map((r) => r.sales_person).filter(Boolean);
+	if (allowed.length === 0) return list;
+	return list.filter((person) => allowed.includes(person.name));
+}
 
 async function readOfflineCopy(posProfile) {
 	try {
@@ -38,14 +46,18 @@ async function fetchFromServer(posProfile) {
  * @param {string} posProfile - POS Profile name
  * @returns {Promise<Array>} sales persons (name, sales_person_name, commission_rate, employee)
  */
-export function loadSalesPersonsForProfile(posProfile) {
-	if (!posProfile) return Promise.resolve([]);
-	if (sessionCache.has(posProfile)) return sessionCache.get(posProfile);
-	if (isOffline()) return readOfflineCopy(posProfile);
+export async function loadSalesPersonsForProfile(posProfile) {
+	if (!posProfile) return [];
+	if (sessionCache.has(posProfile)) {
+		return filterByShiftSalesPersons(await sessionCache.get(posProfile));
+	}
+	if (isOffline()) {
+		return filterByShiftSalesPersons(await readOfflineCopy(posProfile));
+	}
 
 	const pending = fetchFromServer(posProfile);
 	sessionCache.set(posProfile, pending);
-	return pending;
+	return filterByShiftSalesPersons(await pending);
 }
 
 /** Forget the in-memory list (e.g. after a POS Profile switch or in tests). */

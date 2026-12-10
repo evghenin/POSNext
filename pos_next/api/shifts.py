@@ -101,9 +101,11 @@ def check_opening_shift(user=None):
 
 
 @frappe.whitelist()
-def create_opening_shift(pos_profile, company, balance_details):
+def create_opening_shift(pos_profile, company, balance_details, sales_persons=None):
 	"""Create a new POS Opening Shift"""
 	balance_details = json.loads(balance_details) if isinstance(balance_details, str) else balance_details
+	if sales_persons is not None and isinstance(sales_persons, str):
+		sales_persons = json.loads(sales_persons)
 
 	# Check if user already has an open shift
 	existing_shift = check_opening_shift(frappe.session.user)
@@ -133,6 +135,23 @@ def create_opening_shift(pos_profile, company, balance_details):
 		)
 
 	new_pos_opening.set("balance_details", formatted_balance_details)
+
+	formatted_sales_persons = []
+	if sales_persons:
+		for sp in sales_persons:
+			sp_name = sp.get("sales_person") if isinstance(sp, dict) else sp
+			if sp_name:
+				formatted_sales_persons.append({"sales_person": sp_name})
+
+	enable_sales_persons = frappe.db.get_value(
+		"POS Settings", {"pos_profile": pos_profile}, "enable_sales_persons"
+	)
+	if enable_sales_persons and enable_sales_persons != "Disabled" and not formatted_sales_persons:
+		frappe.throw(_("Please select at least one Sales Person for this shift"))
+
+	if formatted_sales_persons:
+		new_pos_opening.set("sales_persons", formatted_sales_persons)
+
 	new_pos_opening.insert(ignore_permissions=True)
 	new_pos_opening.submit()
 

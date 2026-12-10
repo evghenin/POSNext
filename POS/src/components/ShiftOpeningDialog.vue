@@ -59,6 +59,43 @@
 					<div v-if="profilesResource.error" class="rounded-md bg-red-50 p-4">
 						<p class="text-sm text-red-800">{{ profilesResource.error }}</p>
 					</div>
+
+					<!-- Sales Persons selection for the shift -->
+					<section v-if="showShiftSalesPersons" class="border-t pt-4">
+						<label class="block text-sm font-medium text-gray-700 mb-2 text-start">
+							{{ __("Select Sales Persons for this Shift") }}
+						</label>
+						<div v-if="salesPersonsResource.loading" class="text-center py-4">
+							<div
+								class="inline-block animate-spin rounded-full h-6 w-6 border-b-2 border-blue-600"
+							></div>
+						</div>
+						<div
+							v-else-if="shiftSalesPersons.length > 0"
+							class="grid grid-cols-1 gap-3 max-h-56 overflow-y-auto"
+						>
+							<label
+								v-for="person in shiftSalesPersons"
+								:key="person.name"
+								class="flex cursor-pointer items-start gap-3 rounded-lg border border-gray-200 p-3 transition-colors hover:border-gray-300 hover:bg-gray-50"
+							>
+								<input
+									type="checkbox"
+									:checked="selectedSalesPersonNames.includes(person.name)"
+									@change="toggleSalesPerson(person.name)"
+									class="mt-0.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+								/>
+								<span class="text-start">
+									<h3 class="font-medium text-gray-900">
+										{{ person.sales_person_name || person.name }}
+									</h3>
+								</span>
+							</label>
+						</div>
+						<div v-else class="text-center py-3 text-sm text-gray-500">
+							{{ __("No sales persons available") }}
+						</div>
+					</section>
 				</div>
 
 				<!-- Step 2: Enter Opening Balances -->
@@ -220,7 +257,7 @@
 						variant="solid"
 						theme="blue"
 						@click="nextStep"
-						:disabled="!selectedProfile"
+						:disabled="!canProceedStep1"
 					>
 						{{ __("Next") }}
 					</Button>
@@ -272,6 +309,8 @@ const { formatDateTime } = useFormatters();
 const step = ref(1);
 const selectedProfile = ref(null);
 const openingBalances = ref({});
+const shiftSalesPersons = ref([]);
+const selectedSalesPersonNames = ref([]);
 const existingShift = ref(null);
 const showClosingDialog = ref(false);
 const closingExistingShift = ref(false);
@@ -281,6 +320,38 @@ const restartProfileName = ref(null);
 const profilesResource = createResource({
 	url: "pos_next.api.pos_profile.get_pos_profiles",
 	auto: false,
+});
+
+// Get Sales Persons for selected POS Profile
+const salesPersonsResource = createResource({
+	url: "pos_next.api.pos_profile.get_sales_persons",
+	auto: false,
+	onSuccess(data) {
+		const list = data?.message || data || [];
+		shiftSalesPersons.value = list;
+		selectedSalesPersonNames.value = list
+			.filter((p) => p.is_current_user)
+			.map((p) => p.name);
+	},
+	onError() {
+		shiftSalesPersons.value = [];
+	},
+});
+
+const showShiftSalesPersons = computed(() => {
+	const mode = selectedProfile.value?.enable_sales_persons;
+	return Boolean(selectedProfile.value && mode && mode !== "Disabled");
+});
+
+const canProceedStep1 = computed(() => {
+	if (!selectedProfile.value) return false;
+	if (
+		showShiftSalesPersons.value &&
+		(salesPersonsResource.loading || selectedSalesPersonNames.value.length === 0)
+	) {
+		return false;
+	}
+	return true;
 });
 
 // Get dialog data (payment methods)
@@ -358,14 +429,31 @@ function resetDialog() {
 	step.value = 1;
 	selectedProfile.value = null;
 	openingBalances.value = {};
+	shiftSalesPersons.value = [];
+	selectedSalesPersonNames.value = [];
 	existingShift.value = null;
 	profilesResource.reset();
+	salesPersonsResource.reset();
 	dialogDataResource.reset();
 	createShiftResource.reset();
 }
 
 function selectPosProfile(profile) {
 	selectedProfile.value = profile;
+	shiftSalesPersons.value = [];
+	selectedSalesPersonNames.value = [];
+	if (profile?.enable_sales_persons && profile.enable_sales_persons !== "Disabled") {
+		salesPersonsResource.fetch({ pos_profile: profile.name });
+	}
+}
+
+function toggleSalesPerson(name) {
+	const idx = selectedSalesPersonNames.value.indexOf(name);
+	if (idx === -1) {
+		selectedSalesPersonNames.value.push(name);
+	} else {
+		selectedSalesPersonNames.value.splice(idx, 1);
+	}
 }
 
 async function nextStep() {
@@ -392,6 +480,7 @@ async function openShift() {
 			pos_profile: selectedProfile.value.name,
 			company: selectedProfile.value.company,
 			balance_details,
+			sales_persons: selectedSalesPersonNames.value,
 		});
 
 		emit("shift-opened");

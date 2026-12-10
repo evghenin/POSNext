@@ -2034,6 +2034,7 @@
 
 <script setup>
 import { usePOSSettingsStore } from "@/stores/posSettings";
+import { usePOSShiftStore } from "@/stores/posShift";
 import {
 	DEFAULT_CURRENCY,
 	formatCurrency as formatCurrencyUtil,
@@ -2054,6 +2055,7 @@ import { useQuickAmounts } from "@/composables/useQuickAmounts";
 
 const log = logger.create("PaymentDialog");
 const settingsStore = usePOSSettingsStore();
+const shiftStore = usePOSShiftStore();
 const { showWarning, showInfo } = useToast();
 
 const props = defineProps({
@@ -2512,6 +2514,9 @@ const salesPersonsResource = createResource({
 			}));
 			offlineWorker.cacheSalesPersons(personsWithProfile).catch(() => {});
 		}
+		if (props.modelValue) {
+			applyDefaultSalesPerson();
+		}
 	},
 	onError(error) {
 		log.error("[PaymentDialog] Error loading sales persons:", error);
@@ -2520,12 +2525,42 @@ const salesPersonsResource = createResource({
 	},
 });
 
+// Sales persons selected when opening the current shift (empty = no restriction)
+const shiftAllowedSalesPersonNames = computed(() => {
+	const rows = shiftStore.currentShift?.sales_persons || [];
+	return rows.map((r) => r.sales_person).filter(Boolean);
+});
+
+const shiftFilteredSalesPersons = computed(() => {
+	const allowed = shiftAllowedSalesPersonNames.value;
+	if (allowed.length === 0) {
+		return salesPersons.value;
+	}
+	return salesPersons.value.filter((person) => allowed.includes(person.name));
+});
+
+function applyDefaultSalesPerson() {
+	if (!settingsStore.enableSalesPersons) return;
+	if (selectedSalesPersons.value.length > 0) return;
+	if (shiftFilteredSalesPersons.value.length === 1) {
+		const only = shiftFilteredSalesPersons.value[0];
+		selectedSalesPersons.value = [
+			{
+				sales_person: only.name,
+				sales_person_name: only.sales_person_name || only.name,
+				allocated_percentage: 100,
+				commission_rate: only.commission_rate,
+			},
+		];
+	}
+}
+
 // Computed: Available sales persons (exclude already selected, filter by search)
 const availableSalesPersons = computed(() => {
 	const selectedIds = selectedSalesPersons.value.map((p) => p.sales_person);
 	const searchLower = (salesPersonSearch.value || "").toLowerCase();
 
-	return salesPersons.value
+	return shiftFilteredSalesPersons.value
 		.filter((person) => {
 			// Exclude already selected
 			if (selectedIds.includes(person.name)) {
@@ -2630,6 +2665,9 @@ async function refreshSalesPersons() {
 			salesPersons.value = [];
 		}
 		loadingSalesPersons.value = false;
+		if (props.modelValue) {
+			applyDefaultSalesPerson();
+		}
 	} else {
 		salesPersonsResource.fetch();
 	}
@@ -3053,6 +3091,7 @@ watch(show, (newVal) => {
 		}
 		selectedSalesPersons.value = [];
 		salesPersonSearch.value = "";
+		applyDefaultSalesPerson();
 		applyWriteOff.value = false; // Reset write-off state
 		// Set default delivery date to today for Sales Orders
 		deliveryDate.value = isSalesOrder.value ? today : "";

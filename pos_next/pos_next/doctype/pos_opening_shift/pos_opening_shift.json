@@ -20,6 +20,8 @@
   "user",
   "opening_balance_details_section",
   "balance_details",
+  "sales_persons_section",
+  "sales_persons",
   "section_break_9",
   "amended_from"
  ],
@@ -105,6 +107,17 @@
    "label": "Opening Balance Details",
    "options": "POS Opening Shift Detail",
    "reqd": 1
+  },
+  {
+   "fieldname": "sales_persons_section",
+   "fieldtype": "Section Break",
+   "label": "Sales Persons"
+  },
+  {
+   "fieldname": "sales_persons",
+   "fieldtype": "Table",
+   "label": "Sales Persons",
+   "options": "POS Opening Shift Sales Person"
   },
   {
    "fieldname": "section_break_9",

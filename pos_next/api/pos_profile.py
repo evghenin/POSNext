@@ -16,9 +16,11 @@ def get_pos_profiles():
 		"""
 		SELECT DISTINCT p.name, p.company, p.currency, p.warehouse,
 			p.selling_price_list, p.write_off_account, p.write_off_cost_center,
-			p.posa_cash_mode_of_payment
+			p.posa_cash_mode_of_payment,
+			COALESCE(s.enable_sales_persons, 'Disabled') AS enable_sales_persons
 		FROM `tabPOS Profile` p
 		INNER JOIN `tabPOS Profile User` u ON u.parent = p.name
+		LEFT JOIN `tabPOS Settings` s ON s.pos_profile = p.name
 		WHERE p.disabled = 0 AND u.user = %s
 		ORDER BY p.name
 		""",
@@ -399,13 +401,20 @@ def get_sales_persons(pos_profile=None):
 	if frappe.db.has_column("Sales Person", "company") and company:
 		filters["company"] = company
 
-	sales_persons = frappe.get_list(
+	sales_persons = frappe.get_all(
 		"Sales Person",
 		filters=filters,
 		fields=["name", "sales_person_name", "commission_rate", "employee"],
 		order_by="sales_person_name",
 		limit_page_length=0,
 	)
+
+	current_employee = frappe.db.get_value("Employee", {"user_id": frappe.session.user}, "name")
+	for sp in sales_persons:
+		sp["is_current_user"] = bool(current_employee and sp.get("employee") == current_employee)
+
+	if current_employee:
+		sales_persons.sort(key=lambda sp: (not sp["is_current_user"], (sp.get("sales_person_name") or sp["name"]).lower()))
 
 	return sales_persons
 

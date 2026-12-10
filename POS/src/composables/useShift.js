@@ -89,11 +89,12 @@ export function useShift() {
 	// Create new opening shift
 	const createOpeningShift = createResource({
 		url: "pos_next.api.shifts.create_opening_shift",
-		makeParams({ pos_profile, company, balance_details }) {
+		makeParams({ pos_profile, company, balance_details, sales_persons }) {
 			return {
 				pos_profile,
 				company,
 				balance_details: JSON.stringify(balance_details),
+				sales_persons: JSON.stringify(sales_persons || []),
 			};
 		},
 		onSuccess(data) {
