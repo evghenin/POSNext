@@ -100,6 +100,13 @@ def _pos_method_column(mode_of_payment):
 	return []
 
 
+def _display_name_column(pos_payment_method):
+	"""Optional POS UI label stored on POS Payment Method.display_name."""
+	if frappe.get_meta("POS Payment Method").has_field("display_name"):
+		return [pos_payment_method.display_name]
+	return []
+
+
 @frappe.whitelist()
 def get_payment_methods(pos_profile):
 	"""Get available payment methods from POS Profile with optimized queries"""
@@ -137,6 +144,7 @@ def get_payment_methods(pos_profile):
 				POSPaymentMethod.allow_in_returns,
 				Coalesce(ModeOfPayment.type, "Cash").as_("type"),
 				Coalesce(Account.account_type, "").as_("account_type"),
+				*_display_name_column(POSPaymentMethod),
 				*_pos_method_column(ModeOfPayment),
 			)
 			.where(POSPaymentMethod.parent == pos_profile)
@@ -561,6 +569,7 @@ def create_pos_profile(*arg, **parameters):
 				"payments",
 				{
 					"mode_of_payment": payment.get("mode_of_payment"),
+					"display_name": payment.get("display_name"),
 					"default": payment.get("default", 0),
 					"allow_in_returns": payment.get("allow_in_returns", 0),
 				},
@@ -642,6 +651,7 @@ def update_pos_profile(*args, **parameters):
 						"payments",
 						{
 							"mode_of_payment": mode_of_payment,
+							"display_name": payment.get("display_name"),
 							"default": payment.get("default", 0),
 							"allow_in_returns": payment.get("allow_in_returns", 0),
 						},

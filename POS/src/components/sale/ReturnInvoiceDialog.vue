@@ -863,7 +863,7 @@
 											class="payment-select flex-1 py-2.5 border border-gray-300 rounded-lg text-sm font-medium bg-gray-50 appearance-none ps-3 pe-10"
 										>
 											<option :value="payment.mode_of_payment">
-												{{ payment.mode_of_payment }}
+												{{ __(getPaymentDisplayName(payment.mode_of_payment)) }}
 											</option>
 										</select>
 									</div>
@@ -1207,6 +1207,12 @@ const preparedReturnDoc = ref(null);
 const returnItems = ref([]);
 const returnReason = ref("");
 const paymentMethods = ref([]);
+
+// Label for a payment mode: POS Payment Method.display_name when set, else the mode name
+function getPaymentDisplayName(modeOfPayment) {
+	const method = paymentMethods.value.find((m) => m.mode_of_payment === modeOfPayment);
+	return method?.display_name || modeOfPayment;
+}
 const refundPayments = ref([]);
 const invoiceList = ref([]);
 const invoiceListFilter = ref("");

@@ -1177,7 +1177,7 @@
 								<span
 									v-if="!isMiaPayment(method.pos_method)"
 									class="truncate max-w-[80px] lg:max-w-none"
-									>{{ __(method.mode_of_payment) }}</span
+									>{{ __(method.display_name || method.mode_of_payment) }}</span
 								>
 								<!-- Wallet Balance Badge -->
 								<span
@@ -1372,7 +1372,10 @@
 								isExactAmountModeActive && !isCashPaymentMethod(lastSelectedMethod)
 									? __("Exact amount only")
 									: __("Quick amounts for {0}", [
-											__(lastSelectedMethod.mode_of_payment),
+											__(
+												lastSelectedMethod.display_name ||
+													lastSelectedMethod.mode_of_payment
+											),
 									  ])
 							}}
 						</div>
@@ -3157,7 +3160,7 @@ function switchToNextPaymentMethod(partialAmount) {
 			__("Points applied: {0}. Please pay remaining {1} with {2}", [
 				formatCurrency(partialAmount),
 				formatCurrency(newRemaining),
-				__(nextMethod.mode_of_payment),
+				__(nextMethod.display_name || nextMethod.mode_of_payment),
 			])
 		);
 	}
@@ -3168,7 +3171,9 @@ function switchToNextPaymentMethod(partialAmount) {
 function _upsertPaymentEntry(method, amt) {
 	if (isReceivablePaymentMethod(method) && !hasCustomerForPayment.value) {
 		showWarning(
-			__("Please select a customer before paying with {0}", [method.mode_of_payment]),
+			__("Please select a customer before paying with {0}", [
+				__(method.display_name || method.mode_of_payment),
+			]),
 		);
 		return;
 	}

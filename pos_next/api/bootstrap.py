@@ -290,7 +290,7 @@ def _get_payment_methods(pos_profile_name):
 			- type: str ("Cash", "Bank", etc.)
 	"""
 	try:
-		from pos_next.api.pos_profile import _pos_method_column
+		from pos_next.api.pos_profile import _display_name_column, _pos_method_column
 
 		POSPaymentMethod = DocType("POS Payment Method")
 		ModeOfPayment = DocType("Mode of Payment")
@@ -304,6 +304,7 @@ def _get_payment_methods(pos_profile_name):
 				POSPaymentMethod.default,
 				POSPaymentMethod.allow_in_returns,
 				Coalesce(ModeOfPayment.type, "Cash").as_("type"),
+				*_display_name_column(POSPaymentMethod),
 				*_pos_method_column(ModeOfPayment),
 			)
 			.where(POSPaymentMethod.parent == pos_profile_name)
