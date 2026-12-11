@@ -104,7 +104,6 @@ fixtures = [
 			]
 		],
 	},
-	{"dt": "Custom DocPerm", "filters": [["role", "in", ["POSNext Cashier", "Nexus POS Manager"]]]},
 ]
 
 # Installation

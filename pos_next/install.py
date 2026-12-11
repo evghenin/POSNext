@@ -2,13 +2,12 @@
 Installation and Migration hooks for POS Next
 
 This module relies on Frappe's fixture system for:
-- Custom fields (custom_field.json)
 - Roles (role.json)
-- Custom DocPerm (custom_docperm.json)
-- Print formats (print_format.json)
 
-The fixtures are defined in hooks.py and synced automatically during install/migrate.
-This module handles post-fixture tasks like setting defaults and clearing cache.
+Initial Custom DocPerm rules for POS Next roles are seeded programmatically in
+``after_install`` via ``pos_next.permissions.ensure_pos_next_permissions`` so
+that standard ERPNext DocPerm defaults and administrator customizations are
+never overwritten on ``bench migrate``.
 """
 
 import logging
@@ -23,6 +22,11 @@ def after_install():
 	"""Hook that runs after app installation"""
 	try:
 		log_message("POS Next: Running post-install setup", level="info")
+
+		# Seed initial permissions for POS Next roles without overwriting existing rules
+		from pos_next.permissions import ensure_pos_next_permissions
+
+		ensure_pos_next_permissions()
 
 		# Setup default print format for POS Profiles
 		setup_default_print_format()
