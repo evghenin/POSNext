@@ -1291,6 +1291,11 @@ const { showSuccess, showError, showWarning } = useToast();
 // Initialize logger
 const log = logger.create("POSSale");
 
+const TERMINAL_LINK_FAILURE =
+	"The connection to the terminal failed. The problem is most likely with the agent service. Restart the service or reboot the computer.";
+const TERMINAL_UNCONFIRMED =
+	"The operation could not be completed. Check that the receipt was not printed on the terminal.";
+
 // User data composable
 const { userName, userImage } = useUserData();
 
@@ -2527,7 +2532,7 @@ async function handlePaymentCompleted(paymentData) {
 				fingerprint,
 				sales_invoice: remembered?.sales_invoice || null,
 				fiscal_receipt: remembered?.fiscal_receipt || null,
-				waitStarted: remembered?.waitStarted || Date.now(),
+				waitStarted: Date.now(),
 				card: cardPayment,
 			});
 			terminalWait.value = { card: cardPayment };
@@ -2546,14 +2551,9 @@ async function handlePaymentCompleted(paymentData) {
 			if (fiscalOutcome === "link_failure" || fiscalOutcome === "unconfirmed") {
 				uiStore.showPaymentDialog = false;
 				const fiscalMessage =
-					result.message?.message ||
-					result.data?.message ||
-					result.message ||
-					(fiscalOutcome === "unconfirmed"
-						? __(
-								"The operation could not be completed. Check that the receipt was not printed on the terminal."
-							)
-						: __("The connection to the terminal failed."));
+					fiscalOutcome === "unconfirmed"
+						? __(TERMINAL_UNCONFIRMED)
+						: __(TERMINAL_LINK_FAILURE);
 				const receiptName =
 					result.fiscal_receipt ||
 					result.message?.fiscal_receipt ||
@@ -2571,14 +2571,7 @@ async function handlePaymentCompleted(paymentData) {
 					waitStarted: loadSaleIdentity()?.waitStarted || Date.now(),
 					card: cardPayment,
 				});
-				uiStore.showError(
-					__("Connection Error"),
-					typeof fiscalMessage === "string"
-						? fiscalMessage
-						: __("The connection to the terminal failed."),
-					null,
-					"continue"
-				);
+				uiStore.showError(__("Connection Error"), fiscalMessage, null, "continue");
 				startSalePoll();
 				return;
 			}
@@ -2660,7 +2653,7 @@ async function handlePaymentCompleted(paymentData) {
 		if (fiscalSale && serverFault) {
 			uiStore.showError(
 				__("Connection Error"),
-				__("The connection to the terminal failed."),
+				__(TERMINAL_LINK_FAILURE),
 				null,
 				"continue"
 			);
