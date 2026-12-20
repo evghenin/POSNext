@@ -1225,6 +1225,14 @@ import { Button, Dialog, createResource } from "frappe-ui";
 import { call } from "@/utils/apiWrapper";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useToast } from "@/composables/useToast";
+import {
+	SALE_WAIT_MS,
+	cartFingerprint,
+	clearSaleIdentity,
+	loadSaleIdentity,
+	matchingSaleIdentity,
+	saveSaleIdentity,
+} from "@/utils/saleIdentity";
 
 import { useCustomerSearchStore } from "@/stores/customerSearch";
 import { useItemSearchStore } from "@/stores/itemSearch";
@@ -1458,6 +1466,18 @@ function syncScannerApplyLoop() {
 	if (shiftStore.hasOpenShift) startScannerApplyLoop();
 	else stopScannerApplyLoop();
 }
+
+watch(
+	() => cartFingerprint(cartStore.invoiceItems, cartStore.grandTotal),
+	(fingerprint) => {
+		const saved = loadSaleIdentity();
+		if (!saved?.fingerprint || !cartStore.invoiceItems.length) return;
+		if (saved.fingerprint !== fingerprint) {
+			clearSaleIdentity();
+			stopSalePoll();
+		}
+	},
+);
 
 onMounted(async () => {
 	loadCashMovementState();
@@ -1749,6 +1769,7 @@ onMounted(async () => {
 
 		// Load tax rules (depends on settings being loaded)
 		await cartStore.loadTaxRules(shiftStore.profileName, posSettingsStore.settings);
+		await restoreUnfinishedSale();
 
 		_initializedKey = `${shiftStore.profileName}::${shiftStore.currentShift?.name}`;
 	}
@@ -1898,6 +1919,7 @@ watch(
 );
 
 onUnmounted(() => {
+	stopSalePoll();
 	stopScannerApplyLoop();
 	window.removeEventListener("resize", () => {
 		uiStore.setWindowWidth(window.innerWidth);
@@ -2498,28 +2520,57 @@ async function handlePaymentCompleted(paymentData) {
 
 			uiStore.showPaymentDialog = false;
 			fiscalSale = true;
-			terminalWait.value = { card: paymentUsesCard(cartStore.payments) };
+			const cardPayment = paymentUsesCard(cartStore.payments);
+			const fingerprint = cartFingerprint(cartStore.invoiceItems, cartStore.grandTotal);
+			const remembered = matchingSaleIdentity(cartStore.invoiceItems, cartStore.grandTotal);
+			saveSaleIdentity({
+				fingerprint,
+				sales_invoice: remembered?.sales_invoice || null,
+				fiscal_receipt: remembered?.fiscal_receipt || null,
+				waitStarted: remembered?.waitStarted || Date.now(),
+				card: cardPayment,
+			});
+			terminalWait.value = { card: cardPayment };
 			let result;
 			try {
 				result = await cartStore.submitInvoice({
 					isCreditSale: Boolean(paymentData.is_credit_sale),
 					receivableAccount: paymentData.receivable_account || null,
+					saleIdentity: loadSaleIdentity(),
 				});
 			} finally {
 				terminalWait.value = null;
 			}
 
-			const fiscalOutcome = result?.outcome || result?.message?.outcome;
+			const fiscalOutcome = result?.outcome || result?.message?.outcome || result?.data?.outcome;
 			if (fiscalOutcome === "link_failure" || fiscalOutcome === "unconfirmed") {
 				uiStore.showPaymentDialog = false;
 				const fiscalMessage =
 					result.message?.message ||
+					result.data?.message ||
 					result.message ||
 					(fiscalOutcome === "unconfirmed"
 						? __(
 								"The operation could not be completed. Check that the receipt was not printed on the terminal."
 							)
 						: __("The connection to the terminal failed."));
+				const receiptName =
+					result.fiscal_receipt ||
+					result.message?.fiscal_receipt ||
+					result.data?.fiscal_receipt ||
+					loadSaleIdentity()?.fiscal_receipt;
+				const draftName =
+					result.sales_invoice ||
+					result.message?.sales_invoice ||
+					result.data?.sales_invoice ||
+					loadSaleIdentity()?.sales_invoice;
+				saveSaleIdentity({
+					fingerprint,
+					sales_invoice: draftName || null,
+					fiscal_receipt: receiptName || null,
+					waitStarted: loadSaleIdentity()?.waitStarted || Date.now(),
+					card: cardPayment,
+				});
 				uiStore.showError(
 					__("Connection Error"),
 					typeof fiscalMessage === "string"
@@ -2528,10 +2579,13 @@ async function handlePaymentCompleted(paymentData) {
 					null,
 					"continue"
 				);
+				startSalePoll();
 				return;
 			}
 
 			if (result) {
+				clearSaleIdentity();
+				stopSalePoll();
 				uiStore.clearLastOfflinePrintDoc();
 
 				// If this online checkout originated from editing a still-queued
@@ -2642,11 +2696,104 @@ function handleClearCart() {
 
 function confirmClearCart() {
 	cartStore.clearCart();
+	clearSaleIdentity();
+	stopSalePoll();
 	// Reset cart hash when cart is cleared
 	previousCartHash = "";
 	editingOfflineContext = null;
 	uiStore.showClearCartDialog = false;
 	showSuccess(__("All items removed from cart"));
+}
+
+let salePollTimer = null;
+let saleWaitTimer = null;
+let saleToastShown = "";
+
+function stopSalePoll() {
+	if (salePollTimer) {
+		clearInterval(salePollTimer);
+		salePollTimer = null;
+	}
+	if (saleWaitTimer) {
+		clearTimeout(saleWaitTimer);
+		saleWaitTimer = null;
+	}
+}
+
+function startSalePoll() {
+	stopSalePoll();
+	salePollTimer = setInterval(() => {
+		refreshSaleState({ quietPending: true });
+	}, 3000);
+	refreshSaleState({ quietPending: true });
+}
+
+async function refreshSaleState({ quietPending = false } = {}) {
+	const saved = loadSaleIdentity();
+	if (!saved?.fiscal_receipt && !saved?.sales_invoice) return null;
+	try {
+		const state = await call("erpnext_moldova_pos.api.pos_fiscal_receipt.get_sale_state", {
+			fiscal_receipt: saved.fiscal_receipt,
+			sales_invoice: saved.sales_invoice,
+		});
+		if (!state?.found) return state;
+		if (state.fiscal_receipt || state.sales_invoice) {
+			saveSaleIdentity({
+				...saved,
+				fiscal_receipt: state.fiscal_receipt || saved.fiscal_receipt,
+				sales_invoice: state.sales_invoice || saved.sales_invoice,
+			});
+		}
+		const closed = state.status === "Invoiced" || Number(state.docstatus) === 1;
+		const printedOpen = state.status === "Registered" && Number(state.docstatus) === 0;
+		if (closed || printedOpen || state.status === "Rejected") {
+			terminalWait.value = null;
+			stopSalePoll();
+			const toastKey = `${state.fiscal_receipt}:${state.status}:${state.docstatus}`;
+			if (saleToastShown !== toastKey) {
+				saleToastShown = toastKey;
+				if (state.status === "Rejected") {
+					showError(state.message);
+				} else {
+					showSuccess(state.message);
+				}
+			}
+			return state;
+		}
+		if (!quietPending && state.message) {
+			showWarning(state.message);
+		}
+		return state;
+	} catch (error) {
+		log.error("Sale state poll failed:", error);
+		return null;
+	}
+}
+
+async function restoreUnfinishedSale() {
+	const saved = loadSaleIdentity();
+	if (!saved?.fiscal_receipt && !saved?.sales_invoice) return;
+	const state = await refreshSaleState({ quietPending: true });
+	if (!state?.found) return;
+	const elapsed = Date.now() - Number(saved.waitStarted || 0);
+	const waiting = state.sale_status === "Pending" || state.sale_status === "Sent";
+	const closed = state.status === "Invoiced" || Number(state.docstatus) === 1;
+	if (closed || state.status === "Rejected" || (state.status === "Registered" && Number(state.docstatus) === 0)) {
+		return;
+	}
+	if (waiting && elapsed < SALE_WAIT_MS) {
+		terminalWait.value = { card: Boolean(saved.card) };
+		startSalePoll();
+		saleWaitTimer = setTimeout(() => {
+			terminalWait.value = null;
+			refreshSaleState({ quietPending: false });
+		}, SALE_WAIT_MS - elapsed);
+		return;
+	}
+	if (state.message) {
+		showWarning(state.message);
+	}
+	startSalePoll();
 }
 
 async function handleOptionSelected(option) {

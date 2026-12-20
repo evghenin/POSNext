@@ -8,6 +8,12 @@ import { CoalescingMutex } from "@/utils/mutex";
 import { logger } from "@/utils/logger";
 import { roundCurrency } from "@/utils/currency";
 import { preCouponLineDiscount } from "@/utils/couponLines";
+import {
+	cartFingerprint,
+	loadSaleIdentity,
+	matchingSaleIdentity,
+	saveSaleIdentity,
+} from "@/utils/saleIdentity";
 
 const log = logger.create("Invoice");
 
@@ -996,7 +1002,8 @@ export function useInvoice() {
 		deliveryDate = null,
 		writeOffAmount = 0,
 		isCreditSale = false,
-		receivableAccount = null
+		receivableAccount = null,
+		saleIdentity = null
 	) {
 		/**
 		 * Two-step submission process with mutex protection:
@@ -1041,7 +1048,25 @@ export function useInvoice() {
 					coupon_code: couponCode.value,
 					is_pos: 1,
 					update_stock: 1, // Critical: Ensures stock is updated
+					grand_total: grandTotal.value,
 				};
+
+				const fingerprint = cartFingerprint(rawItems, grandTotal.value);
+				const remembered = saleIdentity || matchingSaleIdentity(rawItems, grandTotal.value);
+				if (remembered?.sales_invoice) {
+					invoiceData.name = remembered.sales_invoice;
+				}
+				if (remembered?.fiscal_receipt) {
+					invoiceData.fiscal_receipt = remembered.fiscal_receipt;
+				}
+				saveSaleIdentity({
+					...(loadSaleIdentity() || {}),
+					fingerprint: loadSaleIdentity()?.fingerprint || fingerprint,
+					sales_invoice: remembered?.sales_invoice || null,
+					fiscal_receipt: remembered?.fiscal_receipt || null,
+					waitStarted: remembered?.waitStarted || Date.now(),
+					card: remembered?.card || false,
+				});
 
 				// "Pay on Receivable Account": route the invoice's debit_to to a chosen AR
 				if (receivableAccount) {
@@ -1071,6 +1096,17 @@ export function useInvoice() {
 
 				if (!invoiceDoc || !invoiceDoc.name) {
 					throw new Error("Failed to create draft invoice - no invoice name returned");
+				}
+
+				saveSaleIdentity({
+					...(loadSaleIdentity() || {}),
+					fingerprint,
+					sales_invoice: invoiceDoc.name,
+					fiscal_receipt: remembered?.fiscal_receipt || invoiceDoc.fiscal_receipt || null,
+					waitStarted: loadSaleIdentity()?.waitStarted || Date.now(),
+				});
+				if (remembered?.fiscal_receipt) {
+					invoiceDoc.fiscal_receipt = remembered.fiscal_receipt;
 				}
 
 				const submitData = {
@@ -1118,7 +1154,22 @@ export function useInvoice() {
 						throw detailedError;
 					}
 
-					resetInvoice();
+					const payload = result?.message && typeof result.message === "object" ? result.message : result;
+					const outcome = payload?.outcome || result?.data?.outcome;
+					const receiptName =
+						payload?.fiscal_receipt || result?.data?.fiscal_receipt || remembered?.fiscal_receipt;
+					if (receiptName || payload?.name) {
+						saveSaleIdentity({
+							...(loadSaleIdentity() || {}),
+							fingerprint,
+							sales_invoice: payload?.sales_invoice || payload?.name || invoiceDoc.name,
+							fiscal_receipt: receiptName || null,
+							waitStarted: loadSaleIdentity()?.waitStarted || Date.now(),
+						});
+					}
+					if (outcome !== "link_failure" && outcome !== "unconfirmed") {
+						resetInvoice();
+					}
 					return result;
 				} catch (error) {
 					// Preserve original error object with all its properties
